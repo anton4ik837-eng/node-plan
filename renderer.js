@@ -73,6 +73,9 @@ let historyPending = false;
 let fieldSnapshot = null;
 let edgeFrame = 0;
 let freshSeed = false;
+let tagSuggestItems = [];
+let tagSuggestIndex = 0;
+let tagSuggestInput = null;
 
 /* ---------- данные и нормализация ---------- */
 
@@ -532,8 +535,72 @@ function subtasksHTML(list, depth = 0) {
     </div>`).join('');
 }
 
+function allTags() {
+  const counts = new Map();
+  state.nodes.forEach((node) => {
+    node.tags.forEach((tag) => {
+      if (tag) counts.set(tag, (counts.get(tag) || 0) + 1);
+    });
+  });
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ru'))
+    .map(([tag, count]) => ({ tag, count }));
+}
+
+function hideTagSuggestions() {
+  const box = $('tag-suggest');
+  if (box) box.style.display = 'none';
+  tagSuggestItems = [];
+  tagSuggestInput = null;
+}
+
+function updateTagSuggestions(input) {
+  const box = $('tag-suggest');
+  if (!box) return;
+  const parts = input.value.split(',');
+  const typed = parts[parts.length - 1].trim().toLowerCase();
+  const used = new Set(parts.map((part) => part.trim().toLowerCase()).filter(Boolean));
+  const suggestions = allTags().filter((item) =>
+    !used.has(item.tag.toLowerCase()) && (!typed || item.tag.toLowerCase().includes(typed)));
+  tagSuggestItems = suggestions.slice(0, 8);
+  tagSuggestIndex = 0;
+  tagSuggestInput = input;
+  if (!tagSuggestItems.length) {
+    hideTagSuggestions();
+    return;
+  }
+  box.innerHTML = tagSuggestItems.map((item, index) => `
+    <div class="tag-suggest-item ${index === 0 ? 'active' : ''}" data-tag="${esc(item.tag)}">
+      <span>${esc(item.tag)}</span><span class="tag-suggest-count">${item.count}</span>
+    </div>`).join('');
+  const rect = input.getBoundingClientRect();
+  box.style.left = `${rect.left}px`;
+  box.style.top = `${rect.bottom + 4}px`;
+  box.style.minWidth = `${Math.max(180, rect.width)}px`;
+  box.style.display = 'block';
+}
+
+function acceptTagSuggestion(tag) {
+  const input = tagSuggestInput;
+  if (!input || !tag) return;
+  const parts = input.value.split(',');
+  parts[parts.length - 1] = tag;
+  input.value = `${parts.map((part) => part.trim()).filter(Boolean).join(', ')}, `;
+  input.focus();
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+function moveTagSuggestion(step) {
+  if (!tagSuggestItems.length) return;
+  tagSuggestIndex = (tagSuggestIndex + step + tagSuggestItems.length) % tagSuggestItems.length;
+  document.querySelectorAll('#tag-suggest .tag-suggest-item').forEach((item, index) => {
+    item.classList.toggle('active', index === tagSuggestIndex);
+  });
+}
+
 function renderInspector() {
   const panel = $('inspector');
+  hideTagSuggestions();
   const selected = [...ui.selectedNodeIds].map(getNode).filter(Boolean);
   if (selected.length > 1) {
     panel.innerHTML = `
@@ -1335,6 +1402,9 @@ function onPointerUp(event) {
 
 function onInspectorInput(event) {
   const target = event.target;
+  if (target.matches('[data-field="tags"], #batch-tags')) {
+    updateTagSuggestions(target);
+  }
   const node = getNode(ui.selectedNodeId);
   if (!node) return;
 
@@ -1481,6 +1551,22 @@ function onInspectorClick(event) {
 
 function onInspectorKeydown(event) {
   const target = event.target;
+  if (target.matches('[data-field="tags"], #batch-tags')) {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      moveTagSuggestion(event.key === 'ArrowDown' ? 1 : -1);
+      return;
+    }
+    if ((event.key === 'Enter' || event.key === 'Tab') && tagSuggestItems.length) {
+      event.preventDefault();
+      acceptTagSuggestion(tagSuggestItems[tagSuggestIndex].tag);
+      return;
+    }
+    if (event.key === 'Escape') {
+      hideTagSuggestions();
+      return;
+    }
+  }
   if (target.dataset.action !== 'sub-title') return;
   const node = getNode(ui.selectedNodeId);
   if (!node) return;
@@ -1647,6 +1733,26 @@ function bindEvents() {
   inspector.addEventListener('change', onInspectorChange);
   inspector.addEventListener('click', onInspectorClick);
   inspector.addEventListener('keydown', onInspectorKeydown);
+
+  const tagBox = $('tag-suggest');
+  tagBox.addEventListener('pointerdown', (event) => {
+    const item = event.target.closest('.tag-suggest-item');
+    if (!item) return;
+    event.preventDefault();
+    acceptTagSuggestion(item.dataset.tag);
+  });
+  inspector.addEventListener('focusout', (event) => {
+    if (event.target.matches('[data-field="tags"], #batch-tags')) {
+      setTimeout(hideTagSuggestions, 150);
+    }
+  });
+  document.addEventListener('pointerdown', (event) => {
+    const onSuggestion = event.target.closest && event.target.closest('.tag-suggest');
+    const onTagInput = event.target.matches && event.target.matches('[data-field="tags"], #batch-tags');
+    if (tagSuggestInput && !onSuggestion && !onTagInput) {
+      hideTagSuggestions();
+    }
+  });
 
   $('search').addEventListener('input', (event) => {
     ui.search = event.target.value;

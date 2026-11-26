@@ -393,6 +393,30 @@ body.vertical .port.connect-target { transform: translateX(-50%) scale(1.4); }
 .link-add { display: flex; gap: 5px; margin-top: 7px; }
 .link-add select { flex: 1; min-width: 0; padding: 5px; font-size: 11px; }
 
+.tag-suggest {
+  position: fixed;
+  display: none;
+  z-index: 60;
+  max-height: 200px;
+  overflow-y: auto;
+  background: var(--bg-3);
+  border: 1px solid #3b4a63;
+  border-radius: 7px;
+  box-shadow: var(--shadow);
+  padding: 4px;
+}
+.tag-suggest-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+  font-size: 12px;
+}
+.tag-suggest-item:hover, .tag-suggest-item.active { background: #2d4b78; color: #fff; }
+.tag-suggest-count { color: var(--dim); font-size: 10px; }
+
 .statusbar {
   display: flex; justify-content: space-between;
   height: 26px; min-height: 26px;
