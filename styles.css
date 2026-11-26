@@ -161,6 +161,7 @@ textarea.field { resize: vertical; min-height: 62px; line-height: 1.5; }
   position: absolute;
   inset: 0;
   overflow: hidden;
+  contain: layout paint;
   background-color: #0e1118;
   background-image:
     radial-gradient(circle, #263044 1px, transparent 1.2px),
@@ -174,11 +175,10 @@ textarea.field { resize: vertical; min-height: 62px; line-height: 1.5; }
   left: 0; top: 0;
   width: 0; height: 0;
   transform-origin: 0 0;
+  will-change: transform;
 }
 .edges {
   position: absolute;
-  left: -50000px; top: -50000px;
-  width: 100000px; height: 100000px;
   overflow: visible;
   pointer-events: none;
 }
@@ -214,9 +214,10 @@ textarea.field { resize: vertical; min-height: 62px; line-height: 1.5; }
   background: linear-gradient(180deg, #1d2533, #181f2b);
   border: 1px solid #354158;
   border-radius: 11px;
-  box-shadow: var(--shadow);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .32);
+  contain: layout style;
   cursor: pointer;
-  transition: border-color .12s, opacity .15s, box-shadow .12s;
+  transition: border-color .12s;
 }
 .node:hover { border-color: #4b5d7c; }
 .node.selected { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(110,168,255,.22), var(--shadow); }

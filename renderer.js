@@ -63,6 +63,7 @@ const ui = {
   drag: null,
   pan: null,
   connecting: null,
+  connectTarget: null,
   marquee: null,
   saveTimer: null,
 };
@@ -76,6 +77,14 @@ let freshSeed = false;
 let tagSuggestItems = [];
 let tagSuggestIndex = 0;
 let tagSuggestInput = null;
+
+// Кэши DOM и размеров, чтобы не вызывать forced layout на каждый кадр.
+let nodeIndex = new Map();
+let nodeElements = new Map();
+let nodeMetrics = new Map();
+let edgeElements = new Map();
+let tempEdgeElement = null;
+let canvasRectCache = null;
 
 /* ---------- данные и нормализация ---------- */
 
@@ -175,6 +184,16 @@ function buildSummary(source) {
     '',
   ];
   const titleById = new Map(source.nodes.map((node) => [node.id, node.title]));
+  const outgoing = new Map();
+  const incoming = new Map();
+  source.edges.forEach((edge) => {
+    const text = `→ ${titleById.get(edge.to) || edge.to} (${EDGE_LABELS[edge.type] || edge.type})`;
+    if (!outgoing.has(edge.from)) outgoing.set(edge.from, []);
+    outgoing.get(edge.from).push(text);
+    const back = `← ${titleById.get(edge.from) || edge.from} (${EDGE_LABELS[edge.type] || edge.type})`;
+    if (!incoming.has(edge.to)) incoming.set(edge.to, []);
+    incoming.get(edge.to).push(back);
+  });
   source.nodes.forEach((node, index) => {
     const stats = subtaskStats(node);
     lines.push(`## ${index + 1}. ${node.title}`);
@@ -189,12 +208,7 @@ function buildSummary(source) {
       lines.push(...subtaskLines(node.subtasks, 1));
     }
     if (node.notes) lines.push(`- Заметки: ${node.notes.replace(/\s+/g, ' ').trim()}`);
-    const links = [];
-    source.edges.forEach((edge) => {
-      const type = EDGE_LABELS[edge.type] || edge.type;
-      if (edge.from === node.id) links.push(`→ ${titleById.get(edge.to) || edge.to} (${type})`);
-      if (edge.to === node.id) links.push(`← ${titleById.get(edge.from) || edge.from} (${type})`);
-    });
+    const links = [...(outgoing.get(node.id) || []), ...(incoming.get(node.id) || [])];
     if (links.length) lines.push(`- Связи: ${links.join('; ')}`);
     lines.push('');
   });
@@ -297,6 +311,7 @@ function applySnapshot(snap) {
   state.edges = parsed.edges;
   state.viewport = parsed.viewport;
   state.orientation = parsed.orientation || 'vertical';
+  indexNodes();
   ui.selectedNodeIds = new Set([...ui.selectedNodeIds].filter((id) => getNode(id)));
   if (!ui.selectedNodeIds.has(ui.selectedNodeId)) {
     ui.selectedNodeId = [...ui.selectedNodeIds].pop() || null;
@@ -407,8 +422,17 @@ function matchIds() {
 
 /* ---------- отрисовка ---------- */
 
+let nodeOrder = new Map();
+function indexNodes() {
+  nodeIndex = new Map();
+  nodeOrder = new Map();
+  state.nodes.forEach((node, index) => {
+    nodeIndex.set(node.id, node);
+    nodeOrder.set(node.id, index);
+  });
+}
 function getNode(id) {
-  return state.nodes.find((node) => node.id === id) || null;
+  return nodeIndex.get(id) || null;
 }
 function getEdge(id) {
   return state.edges.find((edge) => edge.id === id) || null;
@@ -437,36 +461,48 @@ function nodeInnerHTML(node, index) {
 }
 
 function renderNodes() {
+  indexNodes();
   const matched = matchIds();
   const hasQuery = !!ui.search.trim();
-  $('nodes-layer').innerHTML = state.nodes.map((node, index) => {
+  const layer = $('nodes-layer');
+  layer.innerHTML = state.nodes.map((node, index) => {
     const classes = ['node'];
     if (ui.selectedNodeIds.has(node.id)) classes.push('selected');
     if (!matched.has(node.id)) classes.push('dimmed');
     else if (hasQuery) classes.push('match');
     return `<div class="${classes.join(' ')}" data-id="${esc(node.id)}"
-      style="left:${node.position.x}px;top:${node.position.y}px">${nodeInnerHTML(node, index)}</div>`;
+      style="transform:translate3d(${node.position.x}px,${node.position.y}px,0)">${nodeInnerHTML(node, index)}</div>`;
   }).join('');
+
+  // Один проход чтения метрик после вставки — вместо десятков read на кадр.
+  nodeElements = new Map();
+  nodeMetrics = new Map();
+  Array.from(layer.children).forEach((element) => {
+    const id = element.dataset.id;
+    nodeElements.set(id, element);
+    nodeMetrics.set(id, { width: element.offsetWidth, height: element.offsetHeight });
+  });
 }
 
 function updateNodeCard(id) {
-  const el = document.querySelector(`.node[data-id="${CSS.escape(id)}"]`);
-  const index = state.nodes.findIndex((node) => node.id === id);
+  const el = nodeElements.get(id);
   const node = getNode(id);
-  if (el && node) el.innerHTML = nodeInnerHTML(node, index);
+  if (el && node) {
+    el.innerHTML = nodeInnerHTML(node, nodeOrder.get(id) || 0);
+    const metrics = { width: el.offsetWidth, height: el.offsetHeight };
+    nodeMetrics.set(id, metrics);
+  }
 }
 
 function nodeAnchor(node, side) {
-  const el = document.querySelector(`.node[data-id="${CSS.escape(node.id)}"]`);
-  const width = el ? el.offsetWidth : 258;
-  const height = el ? el.offsetHeight : 140;
+  const metrics = nodeMetrics.get(node.id) || { width: 258, height: 140 };
   if (state.orientation === 'vertical') {
-    const x = node.position.x + width / 2;
+    const x = node.position.x + metrics.width / 2;
     return side === 'out'
-      ? { x, y: node.position.y + height + 1 }
+      ? { x, y: node.position.y + metrics.height + 1 }
       : { x, y: node.position.y - 1 };
   }
-  if (side === 'out') return { x: node.position.x + width + 1, y: node.position.y + 27 };
+  if (side === 'out') return { x: node.position.x + metrics.width + 1, y: node.position.y + 27 };
   return { x: node.position.x - 1, y: node.position.y + 27 };
 }
 function curvePath(a, b) {
@@ -477,25 +513,59 @@ function curvePath(a, b) {
   const bend = Math.max(60, Math.min(220, Math.abs(b.x - a.x) * 0.55));
   return `M ${a.x} ${a.y} C ${a.x + bend} ${a.y}, ${b.x - bend} ${b.y}, ${b.x} ${b.y}`;
 }
+function edgeGeometry(edge) {
+  const from = getNode(edge.from);
+  const to = getNode(edge.to);
+  if (!from || !to) return null;
+  const a = nodeAnchor(from, 'out');
+  const b = nodeAnchor(to, 'in');
+  return { a, b, d: curvePath(a, b) };
+}
+
+function getCanvasRect() {
+  if (!canvasRectCache) canvasRectCache = $('canvas').getBoundingClientRect();
+  return canvasRectCache;
+}
+
+// Держим SVG-слой размером с реальное содержимое, а не 100000×100000.
+function updateSvgBounds() {
+  if (!state.nodes.length) return;
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  state.nodes.forEach((node) => {
+    const metrics = nodeMetrics.get(node.id) || { width: 258, height: 140 };
+    minX = Math.min(minX, node.position.x);
+    minY = Math.min(minY, node.position.y);
+    maxX = Math.max(maxX, node.position.x + metrics.width);
+    maxY = Math.max(maxY, node.position.y + metrics.height);
+  });
+  const padding = 1200;
+  minX -= padding;
+  minY -= padding;
+  maxX += padding;
+  maxY += padding;
+  const svg = $('edges');
+  svg.setAttribute('viewBox', `${minX} ${minY} ${maxX - minX} ${maxY - minY}`);
+  svg.style.left = `${minX}px`;
+  svg.style.top = `${minY}px`;
+  svg.style.width = `${maxX - minX}px`;
+  svg.style.height = `${maxY - minY}px`;
+}
 
 function renderEdges() {
+  updateSvgBounds();
   const matched = matchIds();
   const parts = [];
   state.edges.forEach((edge) => {
-    const from = getNode(edge.from);
-    const to = getNode(edge.to);
-    if (!from || !to) return;
-    const path = curvePath(nodeAnchor(from, 'out'), nodeAnchor(to, 'in'));
+    const geometry = edgeGeometry(edge);
+    if (!geometry) return;
     const classes = ['edge'];
     if (edge.id === ui.selectedEdgeId) classes.push('selected');
     if (!matched.has(edge.from) || !matched.has(edge.to)) classes.push('dimmed');
     const label = edge.label || EDGE_LABELS[edge.type];
-    const a = nodeAnchor(from, 'out');
-    const b = nodeAnchor(to, 'in');
     parts.push(`<g class="${classes.join(' ')}" data-edge="${esc(edge.id)}">
-      <path class="edge-hit" d="${path}"></path>
-      <path class="edge-line" d="${path}"></path>
-      ${label ? `<text class="edge-label" x="${(a.x + b.x) / 2}" y="${(a.y + b.y) / 2 - 8}" text-anchor="middle">${esc(label)}</text>` : ''}
+      <path class="edge-hit" d="${geometry.d}"></path>
+      <path class="edge-line" d="${geometry.d}"></path>
+      ${label ? `<text class="edge-label" x="${(geometry.a.x + geometry.b.x) / 2}" y="${(geometry.a.y + geometry.b.y) / 2 - 8}" text-anchor="middle">${esc(label)}</text>` : ''}
     </g>`);
   });
   if (ui.connecting) {
@@ -504,13 +574,61 @@ function renderEdges() {
       parts.push(`<path class="edge-temp" d="${curvePath(nodeAnchor(from, 'out'), { x: ui.connecting.x, y: ui.connecting.y })}"></path>`);
     }
   }
-  $('edges').innerHTML = parts.join('');
+  const svg = $('edges');
+  svg.innerHTML = parts.join('');
+  edgeElements = new Map();
+  state.edges.forEach((edge) => {
+    const group = svg.querySelector(`g[data-edge="${CSS.escape(edge.id)}"]`);
+    if (!group) return;
+    edgeElements.set(edge.id, {
+      group,
+      hit: group.querySelector('.edge-hit'),
+      line: group.querySelector('.edge-line'),
+      label: group.querySelector('.edge-label'),
+    });
+  });
+  tempEdgeElement = svg.querySelector('.edge-temp');
+}
+
+// Смена выделения/фильтров не требует пересборки SVG.
+function updateEdgeClasses() {
+  const matched = matchIds();
+  state.edges.forEach((edge) => {
+    const record = edgeElements.get(edge.id);
+    if (!record) return;
+    record.group.classList.toggle('selected', edge.id === ui.selectedEdgeId);
+    record.group.classList.toggle('dimmed', !matched.has(edge.from) || !matched.has(edge.to));
+  });
+}
+
+// Во время перетаскивания меняем только атрибуты path — без пересборки SVG.
+function updateEdgeGeometry() {
+  state.edges.forEach((edge) => {
+    const elements = edgeElements.get(edge.id);
+    if (!elements) return;
+    const geometry = edgeGeometry(edge);
+    if (!geometry) return;
+    elements.hit.setAttribute('d', geometry.d);
+    elements.line.setAttribute('d', geometry.d);
+    if (elements.label) {
+      elements.label.setAttribute('x', (geometry.a.x + geometry.b.x) / 2);
+      elements.label.setAttribute('y', (geometry.a.y + geometry.b.y) / 2 - 8);
+    }
+  });
+  if (ui.connecting && tempEdgeElement) {
+    const from = getNode(ui.connecting.from);
+    if (from) {
+      tempEdgeElement.setAttribute('d', curvePath(
+        nodeAnchor(from, 'out'), { x: ui.connecting.x, y: ui.connecting.y },
+      ));
+    }
+  }
 }
 function scheduleEdgeRender() {
   if (edgeFrame) return;
   edgeFrame = requestAnimationFrame(() => {
     edgeFrame = 0;
-    renderEdges();
+    updateEdgeGeometry();
   });
 }
 
@@ -801,7 +919,7 @@ function selectNode(id, additive = false) {
   }
   ui.selectedEdgeId = null;
   syncSelectionClasses();
-  renderEdges();
+  updateEdgeClasses();
   renderInspector();
   if (ui.selectedNodeIds.size > 1) setStatus(`Выбрано задач: ${ui.selectedNodeIds.size}`);
   else setStatus(ui.selectedNodeId ? `Выбрана задача: ${getNode(ui.selectedNodeId).title}` : 'Готово');
@@ -811,7 +929,7 @@ function selectAllNodes() {
   ui.selectedNodeId = state.nodes.length ? state.nodes[state.nodes.length - 1].id : null;
   ui.selectedEdgeId = null;
   syncSelectionClasses();
-  renderEdges();
+  updateEdgeClasses();
   renderInspector();
   setStatus(`Выбрано задач: ${ui.selectedNodeIds.size}`);
 }
@@ -820,7 +938,7 @@ function selectEdge(id) {
   ui.selectedNodeIds.clear();
   ui.selectedNodeId = null;
   syncSelectionClasses();
-  renderEdges();
+  updateEdgeClasses();
   renderInspector();
   setStatus('Выбрана связь — Delete для удаления');
 }
@@ -843,7 +961,10 @@ function addNode(x, y) {
     subtasks: [],
   };
   state.nodes.push(node);
-  selectNode(node.id);
+  indexNodes();
+  ui.selectedNodeIds = new Set([node.id]);
+  ui.selectedNodeId = node.id;
+  ui.selectedEdgeId = null;
   renderAll();
   scheduleSave();
   setStatus('Создана новая задача');
@@ -857,7 +978,7 @@ function addNode(x, y) {
 }
 
 function addNodeInCenter() {
-  const rect = $('canvas').getBoundingClientRect();
+  const rect = getCanvasRect();
   const world = screenToWorld(rect.left + rect.width / 2, rect.top + rect.height / 2);
   const offset = (state.nodes.length % 5) * 26;
   addNode(world.x - 129 + offset, world.y - 70 + offset);
@@ -1017,8 +1138,11 @@ function addChildNode(parentId) {
   };
   state.nodes.push(child);
   state.edges.push({ id: uid('e'), from: parentId, to: child.id, type: 'sequence', label: '' });
+  indexNodes();
+  ui.selectedNodeIds = new Set([child.id]);
+  ui.selectedNodeId = child.id;
+  ui.selectedEdgeId = null;
   renderAll();
-  selectNode(child.id);
   scheduleSave();
   setStatus('Добавлена дочерняя задача — остальные позиции сохранены');
   requestAnimationFrame(() => {
@@ -1101,7 +1225,7 @@ async function importBoard() {
 /* ---------- адаптация холста ---------- */
 
 function screenToWorld(clientX, clientY) {
-  const rect = $('canvas').getBoundingClientRect();
+  const rect = getCanvasRect();
   return {
     x: (clientX - rect.left - state.viewport.x) / state.viewport.zoom,
     y: (clientY - rect.top - state.viewport.y) / state.viewport.zoom,
@@ -1109,10 +1233,13 @@ function screenToWorld(clientX, clientY) {
 }
 
 function zoomAt(factor, clientX, clientY) {
-  const rect = $('canvas').getBoundingClientRect();
+  const rect = getCanvasRect();
   const px = clientX - rect.left;
   const py = clientY - rect.top;
-  const world = screenToWorld(clientX, clientY);
+  const world = {
+    x: (px - state.viewport.x) / state.viewport.zoom,
+    y: (py - state.viewport.y) / state.viewport.zoom,
+  };
   const zoom = clamp(state.viewport.zoom * factor, 0.25, 2.5);
   state.viewport.zoom = zoom;
   state.viewport.x = px - world.x * zoom;
@@ -1216,12 +1343,12 @@ function fitView() {
     scheduleSave();
     return;
   }
-  const rect = $('canvas').getBoundingClientRect();
+  const rect = getCanvasRect();
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   state.nodes.forEach((node) => {
-    const el = document.querySelector(`.node[data-id="${CSS.escape(node.id)}"]`);
-    const width = el ? el.offsetWidth : 258;
-    const height = el ? el.offsetHeight : 130;
+    const metrics = nodeMetrics.get(node.id) || { width: 258, height: 140 };
+    const width = metrics.width;
+    const height = metrics.height;
     minX = Math.min(minX, node.position.x);
     minY = Math.min(minY, node.position.y);
     maxX = Math.max(maxX, node.position.x + width);
@@ -1283,6 +1410,9 @@ function onCanvasPointerDown(event) {
       startY: event.clientY,
       additive: event.shiftKey,
       base: new Set(ui.selectedNodeIds),
+      rects: Array.from(nodeElements.entries()).map(([id, element]) => ({
+        id, rect: element.getBoundingClientRect(),
+      })),
     };
     $('marquee').style.display = 'block';
     updateMarquee(event.clientX, event.clientY);
@@ -1300,7 +1430,7 @@ function onCanvasPointerDown(event) {
 
 function updateMarquee(clientX, clientY) {
   if (!ui.marquee) return;
-  const canvasRect = $('canvas').getBoundingClientRect();
+  const canvasRect = getCanvasRect();
   const left = Math.min(ui.marquee.startX, clientX);
   const top = Math.min(ui.marquee.startY, clientY);
   const right = Math.max(ui.marquee.startX, clientX);
@@ -1312,11 +1442,10 @@ function updateMarquee(clientX, clientY) {
   box.style.height = `${bottom - top}px`;
 
   const ids = ui.marquee.additive ? new Set(ui.marquee.base) : new Set();
-  document.querySelectorAll('.node').forEach((element) => {
-    const rect = element.getBoundingClientRect();
+  ui.marquee.rects.forEach(({ id, rect }) => {
     const intersects = rect.right >= left && rect.left <= right
       && rect.bottom >= top && rect.top <= bottom;
-    if (intersects) ids.add(element.dataset.id);
+    if (intersects) ids.add(id);
   });
   ui.selectedNodeIds = ids;
   ui.selectedNodeId = [...ids].pop() || null;
@@ -1337,10 +1466,9 @@ function onPointerMove(event) {
       if (!node) return;
       node.position.x = Math.round(origin.x + dx);
       node.position.y = Math.round(origin.y + dy);
-      const el = document.querySelector(`.node[data-id="${CSS.escape(node.id)}"]`);
+      const el = nodeElements.get(node.id);
       if (el) {
-        el.style.left = `${node.position.x}px`;
-        el.style.top = `${node.position.y}px`;
+        el.style.transform = `translate3d(${node.position.x}px,${node.position.y}px,0)`;
       }
     });
     scheduleEdgeRender();
@@ -1356,11 +1484,15 @@ function onPointerMove(event) {
     const world = screenToWorld(event.clientX, event.clientY);
     ui.connecting.x = world.x;
     ui.connecting.y = world.y;
-    document.querySelectorAll('.port.connect-target').forEach((el) => el.classList.remove('connect-target'));
     const target = document.elementFromPoint(event.clientX, event.clientY);
     const inPort = target && target.closest ? target.closest('.port-in') : null;
+    if (ui.connectTarget && ui.connectTarget !== inPort) {
+      ui.connectTarget.classList.remove('connect-target');
+      ui.connectTarget = null;
+    }
     if (inPort && inPort.closest('.node').dataset.id !== ui.connecting.from) {
       inPort.classList.add('connect-target');
+      ui.connectTarget = inPort;
     }
     scheduleEdgeRender();
   }
@@ -1371,7 +1503,7 @@ function onPointerUp(event) {
     updateMarquee(event.clientX, event.clientY);
     ui.marquee = null;
     $('marquee').style.display = 'none';
-    renderEdges();
+    updateEdgeClasses();
     renderInspector();
     setStatus(ui.selectedNodeIds.size ? `Выбрано задач: ${ui.selectedNodeIds.size}` : 'Готово');
     return;
@@ -1382,7 +1514,10 @@ function onPointerUp(event) {
     if (inPort && inPort.closest('.node')) {
       const to = inPort.closest('.node').dataset.id;
       addEdge(ui.connecting.from, to, 'sequence');
-      inPort.classList.remove('connect-target');
+    }
+    if (ui.connectTarget) {
+      ui.connectTarget.classList.remove('connect-target');
+      ui.connectTarget = null;
     }
     ui.connecting = null;
     renderEdges();
@@ -1692,6 +1827,7 @@ function bindEvents() {
   });
   window.addEventListener('pointermove', onPointerMove);
   window.addEventListener('pointerup', onPointerUp);
+  window.addEventListener('resize', () => { canvasRectCache = null; });
   window.addEventListener('keydown', onKeyDown);
 
   $('btn-add').addEventListener('click', addNodeInCenter);
@@ -1754,10 +1890,14 @@ function bindEvents() {
     }
   });
 
+  let searchTimer = null;
   $('search').addEventListener('input', (event) => {
     ui.search = event.target.value;
-    renderNodes();
-    renderEdges();
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      renderNodes();
+      updateEdgeClasses();
+    }, 80);
   });
   $('filter-status').addEventListener('click', (event) => {
     const chip = event.target.closest('.chip');
@@ -1765,17 +1905,17 @@ function bindEvents() {
     ui.status = chip.dataset.status;
     document.querySelectorAll('#filter-status .chip').forEach((el) => el.classList.toggle('active', el === chip));
     renderNodes();
-    renderEdges();
+    updateEdgeClasses();
   });
   $('filter-priority').addEventListener('change', (event) => {
     ui.priority = event.target.value;
     renderNodes();
-    renderEdges();
+    updateEdgeClasses();
   });
   $('filter-overdue').addEventListener('change', (event) => {
     ui.overdue = event.target.checked;
     renderNodes();
-    renderEdges();
+    updateEdgeClasses();
   });
   $('filter-reset').addEventListener('click', () => {
     ui.search = '';
@@ -1787,7 +1927,7 @@ function bindEvents() {
     $('filter-overdue').checked = false;
     document.querySelectorAll('#filter-status .chip').forEach((el) => el.classList.toggle('active', el.dataset.status === 'all'));
     renderNodes();
-    renderEdges();
+    updateEdgeClasses();
   });
   $('btn-clear').addEventListener('click', () => {
     if (!state.nodes.length) return;
