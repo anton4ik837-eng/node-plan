@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'none'">
+  <title>Node Plan — граф задач</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app">
+    <header class="toolbar">
+      <div class="brand">
+        <span class="brand-mark">◈</span>
+        <span class="brand-name">NODE PLAN</span>
+      </div>
+      <button id="btn-add" class="btn btn-primary" title="Создать новую задачу (N)">+ Задача</button>
+      <span class="divider"></span>
+      <button id="btn-undo" class="btn btn-icon" title="Отменить (Ctrl+Z)">↶</button>
+      <button id="btn-redo" class="btn btn-icon" title="Повторить (Ctrl+Y)">↷</button>
+      <button id="btn-fit" class="btn" title="Показать все задачи">Вписать</button>
+      <button id="btn-tree" class="btn" title="Разложить задачи деревом">Дерево ↓</button>
+      <button id="btn-orient" class="btn btn-icon" title="Переключить направление связей">↕</button>
+      <span class="spacer"></span>
+      <span id="save-status" class="save-status">Загрузка…</span>
+      <button id="btn-folder" class="btn" title="Открыть папку с данными">Данные</button>
+      <button id="btn-import" class="btn" title="Загрузить план из JSON (Ctrl+O)">Импорт</button>
+      <button id="btn-export" class="btn btn-accent" title="Выгрузить план в JSON (Ctrl+E)">Экспорт JSON</button>
+    </header>
+
+    <div class="workspace">
+      <aside class="sidebar">
+        <label class="side-label" for="search">ПОИСК</label>
+        <div class="search-wrap">
+          <span class="search-icon">⌕</span>
+          <input id="search" type="search" placeholder="Название, описание, подзадача…" autocomplete="off">
+        </div>
+
+        <label class="side-label">СТАТУС</label>
+        <div id="filter-status" class="chips">
+          <button class="chip active" data-status="all">Все</button>
+          <button class="chip" data-status="todo">Запланировано</button>
+          <button class="chip" data-status="in_progress">В работе</button>
+          <button class="chip" data-status="done">Готово</button>
+          <button class="chip" data-status="blocked">Заблокировано</button>
+        </div>
+
+        <label class="side-label" for="filter-priority">ПРИОРИТЕТ</label>
+        <select id="filter-priority" class="field">
+          <option value="all">Любой</option>
+          <option value="high">Высокий</option>
+          <option value="medium">Средний</option>
+          <option value="low">Низкий</option>
+        </select>
+
+        <label class="check-row">
+          <input id="filter-overdue" type="checkbox">
+          <span>Только просроченные</span>
+        </label>
+        <button id="filter-reset" class="btn btn-wide">Сбросить фильтры</button>
+
+        <label class="side-label">СВОДКА</label>
+        <div id="stats" class="stats"></div>
+        <button id="btn-clear" class="btn btn-wide">Очистить план</button>
+
+        <div class="sidebar-help">
+          <div class="help-title">Как работать</div>
+          <p><b>Двойной клик</b> по полю — новая задача.</p>
+          <p>Тяните карточку за заголовок. Тяните от <b>➜</b> справа к <b>●</b> слева другой карточки, чтобы связать задачи.</p>
+          <p>Кнопка <b>+ Дочерняя</b> в настройках создаёт ответвление. Кнопка <b>Дерево ↓</b> раскладывает всё дерево сверху вниз, <b>↕</b> меняет направление.</p>
+          <p><b>Delete</b> — удалить выбранную задачу или связь. <b>Ctrl+Z</b> — отменить.</p>
+        </div>
+      </aside>
+
+      <main class="canvas-wrap">
+        <div id="canvas" class="canvas">
+          <div id="viewport" class="viewport">
+            <svg id="edges" class="edges" viewBox="-50000 -50000 100000 100000" xmlns="http://www.w3.org/2000/svg"></svg>
+            <div id="nodes-layer" class="nodes-layer"></div>
+          </div>
+        </div>
+        <div class="canvas-hud">
+          <button id="zoom-out" class="btn btn-icon" title="Уменьшить">−</button>
+          <span id="zoom-label">100%</span>
+          <button id="zoom-in" class="btn btn-icon" title="Увеличить">+</button>
+          <button id="zoom-reset" class="btn" title="Масштаб 100%">1:1</button>
+        </div>
+      </main>
+
+      <aside class="inspector" id="inspector"></aside>
+    </div>
+
+    <footer class="statusbar">
+      <span id="statusbar-text">Готово</span>
+      <span id="statusbar-count"></span>
+    </footer>
+  </div>
+
+  <script src="renderer.js"></script>
+</body>
+</html>

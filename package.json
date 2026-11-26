@@ -1,0 +1,14 @@
+{
+  "name": "node-plan",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Desktop planner with connected task nodes and AI-readable JSON export",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron . --enable-logging"
+  },
+  "devDependencies": {
+    "electron": "^45.5.0"
+  }
+}
