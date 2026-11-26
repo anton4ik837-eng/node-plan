@@ -63,6 +63,7 @@ const ui = {
   drag: null,
   pan: null,
   connecting: null,
+  marquee: null,
   saveTimer: null,
 };
 
@@ -1208,6 +1209,18 @@ function onCanvasPointerDown(event) {
     selectEdge(edgeElement.dataset.edge);
     return;
   }
+  if (event.ctrlKey) {
+    event.preventDefault();
+    ui.marquee = {
+      startX: event.clientX,
+      startY: event.clientY,
+      additive: event.shiftKey,
+      base: new Set(ui.selectedNodeIds),
+    };
+    $('marquee').style.display = 'block';
+    updateMarquee(event.clientX, event.clientY);
+    return;
+  }
   deselect();
   ui.pan = {
     startX: event.clientX,
@@ -1218,7 +1231,37 @@ function onCanvasPointerDown(event) {
   $('canvas').classList.add('panning');
 }
 
+function updateMarquee(clientX, clientY) {
+  if (!ui.marquee) return;
+  const canvasRect = $('canvas').getBoundingClientRect();
+  const left = Math.min(ui.marquee.startX, clientX);
+  const top = Math.min(ui.marquee.startY, clientY);
+  const right = Math.max(ui.marquee.startX, clientX);
+  const bottom = Math.max(ui.marquee.startY, clientY);
+  const box = $('marquee');
+  box.style.left = `${left - canvasRect.left}px`;
+  box.style.top = `${top - canvasRect.top}px`;
+  box.style.width = `${right - left}px`;
+  box.style.height = `${bottom - top}px`;
+
+  const ids = ui.marquee.additive ? new Set(ui.marquee.base) : new Set();
+  document.querySelectorAll('.node').forEach((element) => {
+    const rect = element.getBoundingClientRect();
+    const intersects = rect.right >= left && rect.left <= right
+      && rect.bottom >= top && rect.top <= bottom;
+    if (intersects) ids.add(element.dataset.id);
+  });
+  ui.selectedNodeIds = ids;
+  ui.selectedNodeId = [...ids].pop() || null;
+  ui.selectedEdgeId = null;
+  syncSelectionClasses();
+}
+
 function onPointerMove(event) {
+  if (ui.marquee) {
+    updateMarquee(event.clientX, event.clientY);
+    return;
+  }
   if (ui.drag) {
     const dx = (event.clientX - ui.drag.startX) / state.viewport.zoom;
     const dy = (event.clientY - ui.drag.startY) / state.viewport.zoom;
@@ -1257,6 +1300,15 @@ function onPointerMove(event) {
 }
 
 function onPointerUp(event) {
+  if (ui.marquee) {
+    updateMarquee(event.clientX, event.clientY);
+    ui.marquee = null;
+    $('marquee').style.display = 'none';
+    renderEdges();
+    renderInspector();
+    setStatus(ui.selectedNodeIds.size ? `Выбрано задач: ${ui.selectedNodeIds.size}` : 'Готово');
+    return;
+  }
   if (ui.connecting) {
     const target = document.elementFromPoint(event.clientX, event.clientY);
     const inPort = target && target.closest ? target.closest('.port-in') : null;

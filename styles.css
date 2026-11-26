@@ -184,6 +184,15 @@ textarea.field { resize: vertical; min-height: 62px; line-height: 1.5; }
 }
 .nodes-layer { position: absolute; left: 0; top: 0; width: 0; height: 0; }
 
+.marquee {
+  position: absolute;
+  display: none;
+  border: 1px solid var(--accent);
+  background: rgba(110, 168, 255, .13);
+  pointer-events: none;
+  z-index: 10;
+}
+
 .canvas-hud {
   position: absolute;
   right: 14px; bottom: 14px;
