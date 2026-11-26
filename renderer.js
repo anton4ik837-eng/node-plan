@@ -52,7 +52,10 @@ function emptyState() {
 let state = emptyState();
 const ui = {
   selectedNodeId: null,
+  selectedNodeIds: new Set(),
   selectedEdgeId: null,
+  clipboard: null,
+  pasteCount: 0,
   search: '',
   status: 'all',
   priority: 'all',
@@ -290,7 +293,10 @@ function applySnapshot(snap) {
   state.edges = parsed.edges;
   state.viewport = parsed.viewport;
   state.orientation = parsed.orientation || 'vertical';
-  if (!getNode(ui.selectedNodeId)) ui.selectedNodeId = null;
+  ui.selectedNodeIds = new Set([...ui.selectedNodeIds].filter((id) => getNode(id)));
+  if (!ui.selectedNodeIds.has(ui.selectedNodeId)) {
+    ui.selectedNodeId = [...ui.selectedNodeIds].pop() || null;
+  }
   if (!state.edges.some((edge) => edge.id === ui.selectedEdgeId)) ui.selectedEdgeId = null;
   updateViewport();
   renderAll();
@@ -431,7 +437,7 @@ function renderNodes() {
   const hasQuery = !!ui.search.trim();
   $('nodes-layer').innerHTML = state.nodes.map((node, index) => {
     const classes = ['node'];
-    if (node.id === ui.selectedNodeId) classes.push('selected');
+    if (ui.selectedNodeIds.has(node.id)) classes.push('selected');
     if (!matched.has(node.id)) classes.push('dimmed');
     else if (hasQuery) classes.push('match');
     return `<div class="${classes.join(' ')}" data-id="${esc(node.id)}"
@@ -527,6 +533,51 @@ function subtasksHTML(list, depth = 0) {
 
 function renderInspector() {
   const panel = $('inspector');
+  const selected = [...ui.selectedNodeIds].map(getNode).filter(Boolean);
+  if (selected.length > 1) {
+    panel.innerHTML = `
+      <div class="inspector-head">
+        <span class="node-index">${selected.length}</span>
+        <div>
+          <div class="inspector-kicker">ГРУППА</div>
+          <h2>Выбрано задач: ${selected.length}</h2>
+        </div>
+      </div>
+      <div class="progress-caption">Shift+клик — добавить или убрать задачу. Перетаскивание переместит всю группу.</div>
+
+      <div class="section">
+        <span class="section-title">ИЗМЕНИТЬ ДЛЯ ВСЕЙ ГРУППЫ</span>
+        <div class="form-group">
+          <label for="batch-status">Статус</label>
+          <select id="batch-status" class="field">
+            <option value="">Не менять</option>
+            ${Object.entries(STATUS_LABELS).map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="batch-priority">Приоритет</label>
+          <select id="batch-priority" class="field">
+            <option value="">Не менять</option>
+            ${Object.entries(PRIORITY_LABELS).map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="batch-tags">Метки</label>
+          <input id="batch-tags" class="field" placeholder="тег1, тег2">
+          <div class="link-add">
+            <button type="button" class="mini-btn" data-action="batch-tags-replace">Заменить</button>
+            <button type="button" class="mini-btn" data-action="batch-tags-add">Добавить</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="section">
+        <button type="button" class="btn btn-wide" data-action="copy-selected">Копировать (Ctrl+C)</button>
+        <button type="button" class="btn btn-wide" data-action="cut-selected">Вырезать (Ctrl+X)</button>
+        <button type="button" id="btn-delete-node" class="btn danger btn-wide">Удалить выбранные (${selected.length})</button>
+      </div>`;
+    return;
+  }
   const node = getNode(ui.selectedNodeId);
   if (!node) {
     panel.innerHTML = `<div class="inspector-empty">
@@ -663,18 +714,44 @@ function renderAll() {
 
 /* ---------- действия ---------- */
 
-function selectNode(id) {
-  ui.selectedNodeId = id;
+function syncSelectionClasses() {
+  document.querySelectorAll('.node').forEach((el) => {
+    el.classList.toggle('selected', ui.selectedNodeIds.has(el.dataset.id));
+  });
+}
+function selectNode(id, additive = false) {
+  if (!additive) ui.selectedNodeIds.clear();
+  if (!id) {
+    ui.selectedNodeId = null;
+  } else if (additive && ui.selectedNodeIds.has(id)) {
+    ui.selectedNodeIds.delete(id);
+  } else {
+    ui.selectedNodeIds.add(id);
+  }
+  if (!ui.selectedNodeIds.has(ui.selectedNodeId)) {
+    ui.selectedNodeId = [...ui.selectedNodeIds].pop() || null;
+  }
   ui.selectedEdgeId = null;
-  document.querySelectorAll('.node').forEach((el) => el.classList.toggle('selected', el.dataset.id === id));
+  syncSelectionClasses();
   renderEdges();
   renderInspector();
-  setStatus(id ? `Выбрана задача: ${getNode(id).title}` : 'Готово');
+  if (ui.selectedNodeIds.size > 1) setStatus(`Выбрано задач: ${ui.selectedNodeIds.size}`);
+  else setStatus(ui.selectedNodeId ? `Выбрана задача: ${getNode(ui.selectedNodeId).title}` : 'Готово');
+}
+function selectAllNodes() {
+  ui.selectedNodeIds = new Set(state.nodes.map((node) => node.id));
+  ui.selectedNodeId = state.nodes.length ? state.nodes[state.nodes.length - 1].id : null;
+  ui.selectedEdgeId = null;
+  syncSelectionClasses();
+  renderEdges();
+  renderInspector();
+  setStatus(`Выбрано задач: ${ui.selectedNodeIds.size}`);
 }
 function selectEdge(id) {
   ui.selectedEdgeId = id;
+  ui.selectedNodeIds.clear();
   ui.selectedNodeId = null;
-  document.querySelectorAll('.node').forEach((el) => el.classList.remove('selected'));
+  syncSelectionClasses();
   renderEdges();
   renderInspector();
   setStatus('Выбрана связь — Delete для удаления');
@@ -724,10 +801,117 @@ function deleteNode(id) {
   pushHistory();
   state.nodes = state.nodes.filter((item) => item.id !== id);
   state.edges = state.edges.filter((edge) => edge.from !== id && edge.to !== id);
-  ui.selectedNodeId = null;
+  ui.selectedNodeIds.delete(id);
+  if (ui.selectedNodeId === id) ui.selectedNodeId = [...ui.selectedNodeIds].pop() || null;
   renderAll();
   scheduleSave();
   setStatus(`Удалена задача: ${node.title}`);
+}
+
+function deleteSelection() {
+  if (ui.selectedEdgeId) {
+    deleteEdge(ui.selectedEdgeId);
+    return;
+  }
+  if (!ui.selectedNodeIds.size) return;
+  const count = ui.selectedNodeIds.size;
+  pushHistory();
+  const ids = new Set(ui.selectedNodeIds);
+  state.nodes = state.nodes.filter((node) => !ids.has(node.id));
+  state.edges = state.edges.filter((edge) => !ids.has(edge.from) && !ids.has(edge.to));
+  ui.selectedNodeIds.clear();
+  ui.selectedNodeId = null;
+  renderAll();
+  scheduleSave();
+  setStatus(`Удалено задач: ${count}`);
+}
+
+function cloneSubtasks(list) {
+  return list.map((sub) => ({
+    ...clone(sub),
+    id: uid('s'),
+    subtasks: cloneSubtasks(sub.subtasks),
+  }));
+}
+
+function copySelection(cut) {
+  if (!ui.selectedNodeIds.size) {
+    setStatus('Выберите задачи для копирования');
+    return;
+  }
+  const ids = new Set(ui.selectedNodeIds);
+  ui.clipboard = {
+    nodes: state.nodes.filter((node) => ids.has(node.id)).map(clone),
+    edges: state.edges.filter((edge) => ids.has(edge.from) && ids.has(edge.to)).map(clone),
+  };
+  if (cut) deleteSelection();
+  setStatus(cut ? `Вырезано задач: ${ids.size}` : `Скопировано задач: ${ids.size}`);
+}
+
+function pasteClipboard() {
+  if (!ui.clipboard || !ui.clipboard.nodes.length) {
+    setStatus('Буфер пуст');
+    return;
+  }
+  pushHistory();
+  ui.pasteCount += 1;
+  const shift = (ui.pasteCount % 6) * 30;
+  const idMap = new Map();
+  const pasted = ui.clipboard.nodes.map((node) => {
+    const copy = {
+      ...clone(node),
+      id: uid('n'),
+      position: { x: node.position.x + 40 + shift, y: node.position.y + 40 + shift },
+      subtasks: cloneSubtasks(node.subtasks),
+    };
+    idMap.set(node.id, copy.id);
+    return copy;
+  });
+  const pastedEdges = ui.clipboard.edges.map((edge) => ({
+    ...clone(edge),
+    id: uid('e'),
+    from: idMap.get(edge.from),
+    to: idMap.get(edge.to),
+  })).filter((edge) => edge.from && edge.to);
+  state.nodes.push(...pasted);
+  state.edges.push(...pastedEdges);
+  ui.selectedNodeIds = new Set(pasted.map((node) => node.id));
+  ui.selectedNodeId = pasted[pasted.length - 1].id;
+  ui.selectedEdgeId = null;
+  renderAll();
+  scheduleSave();
+  setStatus(`Вставлено задач: ${pasted.length}`);
+}
+
+function applyBatch(field, value) {
+  if (!value || !ui.selectedNodeIds.size) return;
+  pushHistory();
+  ui.selectedNodeIds.forEach((id) => {
+    const node = getNode(id);
+    if (node) node[field] = value;
+  });
+  renderAll();
+  scheduleSave();
+  setStatus(`Изменено задач: ${ui.selectedNodeIds.size}`);
+}
+
+function parseTags(text) {
+  return text.split(',').map((tag) => tag.trim()).filter(Boolean);
+}
+
+function applyBatchTags(replace) {
+  const input = $('batch-tags');
+  if (!input || !ui.selectedNodeIds.size) return;
+  const tags = parseTags(input.value);
+  pushHistory();
+  ui.selectedNodeIds.forEach((id) => {
+    const node = getNode(id);
+    if (!node) return;
+    node.tags = replace ? tags : [...new Set([...node.tags, ...tags])];
+  });
+  renderAll();
+  scheduleSave();
+  setStatus(`Метки обновлены у задач: ${ui.selectedNodeIds.size}`);
 }
 
 // Ищет свободное место рядом с родителем, не переставляя остальные узлы.
@@ -839,6 +1023,7 @@ async function importBoard() {
   pushHistory();
   state = next;
   ui.selectedNodeId = null;
+  ui.selectedNodeIds.clear();
   ui.selectedEdgeId = null;
   renderAll();
   scheduleSave();
@@ -1003,14 +1188,18 @@ function onCanvasPointerDown(event) {
     event.preventDefault();
     const node = getNode(nodeElement.dataset.id);
     if (!node) return;
-    if (ui.selectedNodeId !== node.id) selectNode(node.id);
+    if (event.shiftKey) {
+      selectNode(node.id, true);
+      return;
+    }
+    if (!ui.selectedNodeIds.has(node.id)) selectNode(node.id);
+    const ids = [...ui.selectedNodeIds].filter((id) => getNode(id));
     pushHistory();
     ui.drag = {
-      id: node.id,
+      ids,
       startX: event.clientX,
       startY: event.clientY,
-      originX: node.position.x,
-      originY: node.position.y,
+      origins: ids.map((id) => ({ id, x: getNode(id).position.x, y: getNode(id).position.y })),
     };
     return;
   }
@@ -1031,15 +1220,19 @@ function onCanvasPointerDown(event) {
 
 function onPointerMove(event) {
   if (ui.drag) {
-    const node = getNode(ui.drag.id);
-    if (!node) return;
-    node.position.x = Math.round(ui.drag.originX + (event.clientX - ui.drag.startX) / state.viewport.zoom);
-    node.position.y = Math.round(ui.drag.originY + (event.clientY - ui.drag.startY) / state.viewport.zoom);
-    const el = document.querySelector(`.node[data-id="${CSS.escape(node.id)}"]`);
-    if (el) {
-      el.style.left = `${node.position.x}px`;
-      el.style.top = `${node.position.y}px`;
-    }
+    const dx = (event.clientX - ui.drag.startX) / state.viewport.zoom;
+    const dy = (event.clientY - ui.drag.startY) / state.viewport.zoom;
+    ui.drag.origins.forEach((origin) => {
+      const node = getNode(origin.id);
+      if (!node) return;
+      node.position.x = Math.round(origin.x + dx);
+      node.position.y = Math.round(origin.y + dy);
+      const el = document.querySelector(`.node[data-id="${CSS.escape(node.id)}"]`);
+      if (el) {
+        el.style.left = `${node.position.x}px`;
+        el.style.top = `${node.position.y}px`;
+      }
+    });
     scheduleEdgeRender();
     return;
   }
@@ -1117,6 +1310,14 @@ function onInspectorInput(event) {
 
 function onInspectorChange(event) {
   const target = event.target;
+  if (target.id === 'batch-status') {
+    applyBatch('status', target.value);
+    return;
+  }
+  if (target.id === 'batch-priority') {
+    applyBatch('priority', target.value);
+    return;
+  }
   const node = getNode(ui.selectedNodeId);
   if (!node) return;
 
@@ -1159,14 +1360,30 @@ function focusSubtask(id) {
 
 function onInspectorClick(event) {
   if (event.target.closest('#btn-delete-node')) {
-    deleteNode(ui.selectedNodeId);
+    deleteSelection();
     return;
   }
   const button = event.target.closest('[data-action]');
   if (!button) return;
+  const action = button.dataset.action;
+  if (action === 'copy-selected') {
+    copySelection(false);
+    return;
+  }
+  if (action === 'cut-selected') {
+    copySelection(true);
+    return;
+  }
+  if (action === 'batch-tags-replace') {
+    applyBatchTags(true);
+    return;
+  }
+  if (action === 'batch-tags-add') {
+    applyBatchTags(false);
+    return;
+  }
   const node = getNode(ui.selectedNodeId);
   if (!node) return;
-  const action = button.dataset.action;
 
   if (action === 'add-child') {
     addChildNode(node.id);
@@ -1246,28 +1463,52 @@ function onInspectorKeydown(event) {
 function onKeyDown(event) {
   const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName);
   const ctrl = event.ctrlKey || event.metaKey;
+  const key = event.key.toLowerCase();
 
-  if (ctrl && event.key.toLowerCase() === 'z') {
+  // В полях ввода оставляем системные Ctrl+C/V/Z/A браузеру.
+  if (typing && ctrl && ['z', 'y', 'c', 'v', 'x', 'a'].includes(key)) return;
+
+  if (ctrl && key === 'z') {
     event.preventDefault();
     if (event.shiftKey) redo(); else undo();
     return;
   }
-  if (ctrl && event.key.toLowerCase() === 'y') {
+  if (ctrl && key === 'y') {
     event.preventDefault();
     redo();
     return;
   }
-  if (ctrl && event.key.toLowerCase() === 's') {
+  if (ctrl && key === 'c') {
+    event.preventDefault();
+    copySelection(false);
+    return;
+  }
+  if (ctrl && key === 'x') {
+    event.preventDefault();
+    copySelection(true);
+    return;
+  }
+  if (ctrl && key === 'v') {
+    event.preventDefault();
+    pasteClipboard();
+    return;
+  }
+  if (ctrl && key === 'a') {
+    event.preventDefault();
+    selectAllNodes();
+    return;
+  }
+  if (ctrl && key === 's') {
     event.preventDefault();
     doSave();
     return;
   }
-  if (ctrl && event.key.toLowerCase() === 'e') {
+  if (ctrl && key === 'e') {
     event.preventDefault();
     exportBoard();
     return;
   }
-  if (ctrl && event.key.toLowerCase() === 'o') {
+  if (ctrl && key === 'o') {
     event.preventDefault();
     importBoard();
     return;
@@ -1282,11 +1523,10 @@ function onKeyDown(event) {
   if (typing) return;
 
   if (event.key === 'Delete' || event.key === 'Backspace') {
-    if (ui.selectedNodeId) deleteNode(ui.selectedNodeId);
-    else if (ui.selectedEdgeId) deleteEdge(ui.selectedEdgeId);
+    deleteSelection();
     return;
   }
-  if (event.key.toLowerCase() === 'n' && !ctrl) {
+  if (key === 'n' && !ctrl) {
     addNodeInCenter();
     return;
   }
@@ -1398,6 +1638,7 @@ function bindEvents() {
     state.nodes = [];
     state.edges = [];
     ui.selectedNodeId = null;
+    ui.selectedNodeIds.clear();
     ui.selectedEdgeId = null;
     renderAll();
     scheduleSave();
