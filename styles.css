@@ -175,10 +175,11 @@ textarea.field { resize: vertical; min-height: 62px; line-height: 1.5; }
   left: 0; top: 0;
   width: 0; height: 0;
   transform-origin: 0 0;
-  will-change: transform;
 }
 .edges {
   position: absolute;
+  left: 0; top: 0;
+  width: 1px; height: 1px;
   overflow: visible;
   pointer-events: none;
 }
@@ -214,13 +215,13 @@ textarea.field { resize: vertical; min-height: 62px; line-height: 1.5; }
   background: linear-gradient(180deg, #1d2533, #181f2b);
   border: 1px solid #354158;
   border-radius: 11px;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, .32);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .25);
   contain: layout style;
   cursor: pointer;
   transition: border-color .12s;
 }
 .node:hover { border-color: #4b5d7c; }
-.node.selected { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(110,168,255,.22), var(--shadow); }
+.node.selected { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(110,168,255,.22); }
 .node.dimmed { opacity: .22; }
 .node.match { border-color: var(--yellow); }
 
@@ -309,8 +310,8 @@ body.vertical .port.connect-target { transform: translateX(-50%) scale(1.4); }
 
 /* ---------- edges ---------- */
 .edge { pointer-events: auto; cursor: pointer; }
-.edge-hit { fill: none; stroke: transparent; stroke-width: 16; }
-.edge-line { fill: none; stroke: #4c6184; stroke-width: 2; transition: stroke .12s; }
+.edge-hit { fill: none; stroke: transparent; stroke-width: 8; }
+.edge-line { fill: none; stroke: #4c6184; stroke-width: 2; }
 .edge:hover .edge-line { stroke: #82aaf0; }
 .edge.selected .edge-line { stroke: var(--accent); stroke-width: 3; }
 .edge.dimmed { opacity: .14; }

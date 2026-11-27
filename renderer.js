@@ -423,6 +423,7 @@ function matchIds() {
 /* ---------- отрисовка ---------- */
 
 let nodeOrder = new Map();
+let edgeIndex = new Map();
 function indexNodes() {
   nodeIndex = new Map();
   nodeOrder = new Map();
@@ -435,7 +436,7 @@ function getNode(id) {
   return nodeIndex.get(id) || null;
 }
 function getEdge(id) {
-  return state.edges.find((edge) => edge.id === id) || null;
+  return edgeIndex.get(id) || null;
 }
 
 function nodeInnerHTML(node, index) {
@@ -527,32 +528,8 @@ function getCanvasRect() {
   return canvasRectCache;
 }
 
-// Держим SVG-слой размером с реальное содержимое, а не 100000×100000.
-function updateSvgBounds() {
-  if (!state.nodes.length) return;
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  state.nodes.forEach((node) => {
-    const metrics = nodeMetrics.get(node.id) || { width: 258, height: 140 };
-    minX = Math.min(minX, node.position.x);
-    minY = Math.min(minY, node.position.y);
-    maxX = Math.max(maxX, node.position.x + metrics.width);
-    maxY = Math.max(maxY, node.position.y + metrics.height);
-  });
-  const padding = 1200;
-  minX -= padding;
-  minY -= padding;
-  maxX += padding;
-  maxY += padding;
-  const svg = $('edges');
-  svg.setAttribute('viewBox', `${minX} ${minY} ${maxX - minX} ${maxY - minY}`);
-  svg.style.left = `${minX}px`;
-  svg.style.top = `${minY}px`;
-  svg.style.width = `${maxX - minX}px`;
-  svg.style.height = `${maxY - minY}px`;
-}
-
 function renderEdges() {
-  updateSvgBounds();
+  edgeIndex = new Map(state.edges.map((edge) => [edge.id, edge]));
   const matched = matchIds();
   const parts = [];
   state.edges.forEach((edge) => {
@@ -602,11 +579,12 @@ function updateEdgeClasses() {
 }
 
 // Во время перетаскивания меняем только атрибуты path — без пересборки SVG.
-function updateEdgeGeometry() {
-  state.edges.forEach((edge) => {
-    const elements = edgeElements.get(edge.id);
+function updateEdgeGeometry(ids) {
+  // ids — только те связи, у которых ровно один конец перемещается.
+  (ids || state.edges.map((edge) => edge.id)).forEach((id) => {
+    const elements = edgeElements.get(id);
     if (!elements) return;
-    const geometry = edgeGeometry(edge);
+    const geometry = edgeGeometry(getEdge(id));
     if (!geometry) return;
     elements.hit.setAttribute('d', geometry.d);
     elements.line.setAttribute('d', geometry.d);
@@ -624,18 +602,23 @@ function updateEdgeGeometry() {
     }
   }
 }
-function scheduleEdgeRender() {
+function scheduleEdgeRender(ids) {
   if (edgeFrame) return;
   edgeFrame = requestAnimationFrame(() => {
     edgeFrame = 0;
-    updateEdgeGeometry();
+    updateEdgeGeometry(ids);
   });
 }
 
+let lastZoomLabel = '';
 function updateViewport() {
   const { x, y, zoom } = state.viewport;
-  $('viewport').style.transform = `translate(${x}px, ${y}px) scale(${zoom})`;
-  $('zoom-label').textContent = `${Math.round(zoom * 100)}%`;
+  $('viewport').style.transform = `translate3d(${x}px, ${y}px, 0) scale(${zoom})`;
+  const label = `${Math.round(zoom * 100)}%`;
+  if (label !== lastZoomLabel) {
+    lastZoomLabel = label;
+    $('zoom-label').textContent = label;
+  }
 }
 
 function subtasksHTML(list, depth = 0) {
@@ -1389,12 +1372,17 @@ function onCanvasPointerDown(event) {
     }
     if (!ui.selectedNodeIds.has(node.id)) selectNode(node.id);
     const ids = [...ui.selectedNodeIds].filter((id) => getNode(id));
+    const moved = new Set(ids);
     pushHistory();
     ui.drag = {
       ids,
       startX: event.clientX,
       startY: event.clientY,
       origins: ids.map((id) => ({ id, x: getNode(id).position.x, y: getNode(id).position.y })),
+      // Если оба конца в группе — линия не меняется; пересчитываем только пограничные.
+      edgeIds: state.edges
+        .filter((edge) => moved.has(edge.from) !== moved.has(edge.to))
+        .map((edge) => edge.id),
     };
     return;
   }
@@ -1471,7 +1459,7 @@ function onPointerMove(event) {
         el.style.transform = `translate3d(${node.position.x}px,${node.position.y}px,0)`;
       }
     });
-    scheduleEdgeRender();
+    scheduleEdgeRender(ui.drag.edgeIds);
     return;
   }
   if (ui.pan) {
@@ -1494,7 +1482,7 @@ function onPointerMove(event) {
       inPort.classList.add('connect-target');
       ui.connectTarget = inPort;
     }
-    scheduleEdgeRender();
+    scheduleEdgeRender([]);
   }
 }
 
